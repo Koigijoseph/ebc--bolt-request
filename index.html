@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Bolt Request Manager — Realtime</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+<script src="https://cdn.tailwindcss.com"></script>
+
+<!-- Firebase Realtime -->
+<script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-database-compat.js"></script>
+
+<style>
+.hidden{display:none}
+.badge{padding:4px 10px;border-radius:999px;font-size:12px;font-weight:600}
+</style>
+</head>
+
+<body class="bg-gray-100">
+
+<!-- LOGIN -->
+<div id="loginModal" class="min-h-screen flex items-center justify-center bg-gradient-to-br from-green-500 to-green-700">
+  <div class="bg-white p-8 rounded-xl w-full max-w-md shadow-2xl">
+    <h1 class="text-2xl font-bold mb-2 text-center">Bolt Manager Realtime</h1>
+    <form id="loginForm" class="space-y-4">
+      <input id="loginUsername" placeholder="Username" class="w-full border p-3 rounded" required>
+      <input id="loginPassword" type="password" placeholder="Password" class="w-full border p-3 rounded" required>
+      <button class="w-full bg-green-600 text-white p-3 rounded font-semibold">Login</button>
+    </form>
+    <div class="text-xs text-gray-500 mt-4">Default admin → admin / admin123</div>
+  </div>
+</div>
+
+<!-- APP -->
+<div id="app" class="hidden max-w-6xl mx-auto p-6">
+
+<div class="flex flex-wrap gap-3 justify-between items-center mb-6">
+  <div>
+    <h2 class="text-2xl font-bold">Bolt Requests — Live</h2>
+    <div id="whoami" class="text-sm text-gray-600"></div>
+  </div>
+  <div class="flex gap-2">
+    <button id="adminBtn" class="hidden bg-purple-600 text-white px-4 py-2 rounded">Admin</button>
+    <button id="exportBtn" class="bg-blue-600 text-white px-4 py-2 rounded">Export CSV</button>
+    <button id="logoutBtn" class="bg-red-600 text-white px-4 py-2 rounded">Logout</button>
+  </div>
+</div>
+
+<form id="requestForm" class="bg-white p-4 rounded shadow mb-6 space-y-3 hidden">
+<h3 class="font-semibold">New Request</h3>
+<input id="from" placeholder="From" class="w-full border p-2 rounded" required>
+<input id="to" placeholder="To" class="w-full border p-2 rounded" required>
+<textarea id="purpose" placeholder="Purpose" class="w-full border p-2 rounded" required></textarea>
+<button class="bg-green-600 text-white px-4 py-2 rounded">Submit</button>
+</form>
+
+<div class="bg-white p-4 rounded shadow mb-4 flex gap-3">
+<input id="search" placeholder="Search…" class="border p-2 rounded w-full">
+<select id="statusFilter" class="border p-2 rounded">
+<option value="all">All</option>
+<option>pending</option>
+<option>approved</option>
+<option>rejected</option>
+</select>
+</div>
+
+<div id="list" class="bg-white rounded shadow"></div>
+
+</div>
+
+<!-- ADMIN MODAL -->
+<div id="adminModal" class="hidden fixed inset-0 bg-black/50 flex items-center justify-center">
+<div class="bg-white p-6 rounded-xl w-full max-w-lg">
+<h3 class="font-bold mb-4">Create User</h3>
+<form id="createUserForm" class="space-y-3">
+<input id="newName" placeholder="Full name" class="w-full border p-2 rounded" required>
+<input id="newUser" placeholder="Username" class="w-full border p-2 rounded" required>
+<input id="newPass" placeholder="Password" class="w-full border p-2 rounded" required>
+<select id="newRole" class="w-full border p-2 rounded">
+<option value="worker">worker</option>
+<option value="manager">manager</option>
+<option value="admin">admin</option>
+</select>
+<button class="bg-purple-600 text-white px-4 py-2 rounded w-full">Create</button>
+</form>
+<button onclick="adminModal.classList.add('hidden')" class="mt-4 text-sm text-gray-500">Close</button>
+</div>
+</div>
+
+<script>
+// ================= FIREBASE CONFIG =================
+// ⚠️ REPLACE WITH YOUR REAL CONFIG FROM FIREBASE CONSOLE
+const firebaseConfig = {
+ apiKey: "REPLACE_ME",
+ authDomain: "REPLACE_ME",
+ databaseURL: "REPLACE_ME",
+ projectId: "REPLACE_ME",
+};
+
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+
+// ================= STATE =================
+let currentUser=null;
+let users=[];
+let requests=[];
+
+// ================= REALTIME LISTENERS =================
+db.ref("users").on("value", snap=>{
+ const v=snap.val()||{};
+ users=Object.values(v);
+ if(users.length===0){
+  const admin={id:"admin",username:"admin",password:"admin123",role:"admin",name:"Administrator"};
+  db.ref("users/admin").set(admin);
+ }
+});
+
+db.ref("requests").on("value", snap=>{
+ const v=snap.val()||{};
+ requests=Object.values(v).sort((a,b)=>b.id-a.id);
+ if(currentUser) render();
+});
+
+// ================= LOGIN =================
+loginForm.onsubmit=e=>{
+ e.preventDefault();
+ const u=loginUsername.value.trim();
+ const p=loginPassword.value;
+ const user=users.find(x=>x.username===u && x.password===p);
+ if(!user){alert("Invalid login");return}
+ currentUser=user;
+ startApp();
+};
+
+function startApp(){
+ loginModal.classList.add("hidden");
+ app.classList.remove("hidden");
+ whoami.textContent=`${currentUser.name} — ${currentUser.role}`;
+ requestForm.classList.toggle("hidden",currentUser.role!=="worker");
+ adminBtn.classList.toggle("hidden",currentUser.role!=="admin");
+ render();
+}
+
+logoutBtn.onclick=()=>location.reload();
+
+// ================= CREATE REQUEST =================
+requestForm.onsubmit=e=>{
+ e.preventDefault();
+ const id=Date.now();
+ db.ref("requests/"+id).set({
+  id,
+  user:currentUser.username,
+  from:from.value,
+  to:to.value,
+  purpose:purpose.value,
+  status:"pending",
+  date:new Date().toISOString()
+ });
+ requestForm.reset();
+};
+
+// ================= APPROVAL =================
+function act(id,ok){
+ if(!(currentUser.role==="manager"||currentUser.role==="admin")) return;
+ db.ref("requests/"+id+"/status").set(ok?"approved":"rejected");
+}
+
+// ================= RENDER =================
+function render(){
+ let data=[...requests];
+ const s=search.value.toLowerCase();
+ const f=statusFilter.value;
+ if(s) data=data.filter(r=>r.from.toLowerCase().includes(s)||r.to.toLowerCase().includes(s)||r.user.toLowerCase().includes(s));
+ if(f!="all") data=data.filter(r=>r.status===f);
+
+ list.innerHTML=data.map(r=>`
+ <div class="p-4 border-b flex justify-between gap-4">
+  <div>
+   <div class="font-semibold">${r.from} → ${r.to}</div>
+   <div class="text-sm text-gray-600">${r.purpose}</div>
+   <div class="text-xs text-gray-400">${r.user}</div>
+  </div>
+  <div class="flex flex-col items-end gap-2">
+   <span class="badge ${r.status==='pending'?'bg-yellow-200':r.status==='approved'?'bg-green-200':'bg-red-200'}">${r.status}</span>
+   ${(currentUser.role==='manager'||currentUser.role==='admin')&&r.status==='pending'?`
+    <div class="flex gap-2">
+     <button onclick="act(${r.id},true)" class="bg-green-600 text-white px-2 py-1 rounded text-xs">Approve</button>
+     <button onclick="act(${r.id},false)" class="bg-red-600 text-white px-2 py-1 rounded text-xs">Reject</button>
+    </div>`:''}
+  </div>
+ </div>`).join("");
+}
+
+search.oninput=render;
+statusFilter.onchange=render;
+
+// ================= ADMIN CREATE USER =================
+adminBtn.onclick=()=>adminModal.classList.remove("hidden");
+createUserForm.onsubmit=e=>{
+ e.preventDefault();
+ const id="u"+Date.now();
+ db.ref("users/"+id).set({
+  id,
+  username:newUser.value,
+  password:newPass.value,
+  role:newRole.value,
+  name:newName.value
+ });
+ createUserForm.reset();
+};
+
+// ================= EXPORT =================
+exportBtn.onclick=()=>{
+ const rows=["user,from,to,purpose,status,date"];
+ requests.forEach(r=>rows.push(`${r.user},${r.from},${r.to},${r.purpose},${r.status},${r.date}`));
+ const blob=new Blob([rows.join("\n")]);
+ const a=document.createElement("a");
+ a.href=URL.createObjectURL(blob);
+ a.download="requests.csv";
+ a.click();
+};
+</script>
+
+</body>
+</html>
